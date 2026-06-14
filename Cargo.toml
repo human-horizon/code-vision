@@ -1,0 +1,11 @@
+[workspace]
+members = [
+    "crates/vision-core",
+    "crates/vision-gpui",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+authors = ["HumanHorizon"]
+license = "MIT"

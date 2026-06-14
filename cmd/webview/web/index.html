@@ -1,0 +1,330 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Vision</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+      background: #0d1117;
+      color: #e6edf3;
+      height: 100vh;
+      overflow: hidden;
+    }
+    
+    .app {
+      display: flex;
+      flex-direction: column;
+      height: 100vh;
+    }
+    
+    header {
+      height: 40px;
+      background: #161b22;
+      border-bottom: 1px solid #30363d;
+      display: flex;
+      align-items: center;
+      padding: 0 16px;
+      gap: 24px;
+    }
+    
+    header h1 {
+      font-size: 14px;
+      font-weight: 600;
+    }
+    
+    nav a {
+      color: #7d8590;
+      text-decoration: none;
+      font-size: 13px;
+      padding: 4px 8px;
+      border-radius: 4px;
+    }
+    
+    nav a:hover, nav a.active {
+      color: #e6edf3;
+      background: #30363d;
+    }
+    
+    main {
+      flex: 1;
+      display: flex;
+      overflow: hidden;
+    }
+    
+    .sidebar {
+      width: 280px;
+      background: #161b22;
+      border-right: 1px solid #30363d;
+      overflow-y: auto;
+      padding: 8px;
+    }
+    
+    .content {
+      flex: 1;
+      padding: 24px;
+      overflow-y: auto;
+    }
+    
+    footer {
+      height: 24px;
+      background: #161b22;
+      border-top: 1px solid #30363d;
+      display: flex;
+      align-items: center;
+      padding: 0 16px;
+      font-size: 12px;
+      color: #7d8590;
+    }
+    
+    .tree-item {
+      padding: 4px 8px;
+      cursor: pointer;
+      border-radius: 4px;
+      font-size: 13px;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    
+    .tree-item:hover {
+      background: #30363d;
+    }
+    
+    .tree-item.selected {
+      background: #388bfd33;
+    }
+    
+    .tree-item.directory {
+      font-weight: 500;
+    }
+    
+    .metrics-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+      gap: 16px;
+      margin-bottom: 24px;
+    }
+    
+    .metric-card {
+      background: #161b22;
+      border: 1px solid #30363d;
+      border-radius: 8px;
+      padding: 16px;
+    }
+    
+    .metric-card .value {
+      font-size: 32px;
+      font-weight: 600;
+      color: #58a6ff;
+    }
+    
+    .metric-card .label {
+      font-size: 13px;
+      color: #7d8590;
+      margin-top: 4px;
+    }
+    
+    .hotspots {
+      background: #161b22;
+      border: 1px solid #30363d;
+      border-radius: 8px;
+      padding: 16px;
+    }
+    
+    .hotspots h3 {
+      font-size: 14px;
+      margin-bottom: 12px;
+    }
+    
+    .hotspot-item {
+      padding: 8px 12px;
+      background: #0d1117;
+      border-radius: 4px;
+      margin-bottom: 8px;
+      font-size: 13px;
+      display: flex;
+      justify-content: space-between;
+    }
+    
+    .hotspot-item .path {
+      color: #f0883e;
+    }
+    
+    .hotspot-item .complexity {
+      color: #f85149;
+    }
+    
+    .loading {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      height: 100%;
+      color: #7d8590;
+    }
+    
+    .error {
+      color: #f85149;
+      padding: 16px;
+      background: #f8514922;
+      border-radius: 8px;
+    }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <header>
+      <h1>📁 Vision</h1>
+      <nav>
+        <a href="#" class="active" data-view="tree">Tree</a>
+        <a href="#" data-view="metrics">Metrics</a>
+        <a href="#" data-view="graph">Graph</a>
+      </nav>
+    </header>
+    
+    <main>
+      <div class="sidebar" id="sidebar">
+        <div class="loading">Loading...</div>
+      </div>
+      
+      <div class="content" id="content">
+        <div class="metrics-grid" id="metrics"></div>
+        <div id="details"></div>
+      </div>
+    </main>
+    
+    <footer id="status">Ready</footer>
+  </div>
+
+  <script>
+    const API = '/api';
+    let currentView = 'tree';
+    let projectData = null;
+    
+    async function loadProject() {
+      try {
+        const res = await fetch(`${API}/project`);
+        projectData = await res.json();
+        document.getElementById('status').textContent = `Project: ${projectData.name}`;
+        updateView();
+      } catch (e) {
+        document.getElementById('sidebar').innerHTML = 
+          `<div class="error">Error: ${e.message}</div>`;
+      }
+    }
+    
+    async function loadTree() {
+      const res = await fetch(`${API}/tree`);
+      const tree = await res.json();
+      
+      let html = '';
+      function renderNode(node, depth = 0) {
+        const indent = '  '.repeat(depth);
+        const icon = node.is_dir ? '📁' : getIcon(node.file);
+        const cls = node.is_dir ? 'directory' : '';
+        
+        if (node.is_dir) {
+          html += `<div class="tree-item ${cls}">${indent}${icon} ${node.name}/</div>`;
+          (node.children || []).forEach(c => renderNode(c, depth + 1));
+        } else {
+          html += `<div class="tree-item ${cls}" data-path="${node.path}">${indent}${icon} ${node.name}</div>`;
+        }
+      }
+      
+      renderNode(tree);
+      document.getElementById('sidebar').innerHTML = html;
+      
+      // Add click handlers
+      document.querySelectorAll('.tree-item[data-path]').forEach(item => {
+        item.addEventListener('click', () => {
+          document.querySelectorAll('.tree-item').forEach(i => i.classList.remove('selected'));
+          item.classList.add('selected');
+        });
+      });
+    }
+    
+    async function loadMetrics() {
+      const res = await fetch(`${API}/metrics`);
+      const metrics = await res.json();
+      
+      document.getElementById('metrics').innerHTML = `
+        <div class="metric-card">
+          <div class="value">${metrics.total_files || 0}</div>
+          <div class="label">Total Files</div>
+        </div>
+        <div class="metric-card">
+          <div class="value">${metrics.total_loc || 0}</div>
+          <div class="label">Lines of Code</div>
+        </div>
+        <div class="metric-card">
+          <div class="value">${metrics.total_imports || 0}</div>
+          <div class="label">Imports</div>
+        </div>
+        <div class="metric-card">
+          <div class="value">${(metrics.cyclomatic_avg || 0).toFixed(1)}</div>
+          <div class="label">Avg Complexity</div>
+        </div>
+      `;
+      
+      const hotspots = metrics.hotspots || [];
+      if (hotspots.length > 0) {
+        document.getElementById('details').innerHTML = `
+          <div class="hotspots">
+            <h3>⚠️ Hotspots (High Complexity)</h3>
+            ${hotspots.map(h => `<div class="hotspot-item"><span class="path">${h}</span></div>`).join('')}
+          </div>
+        `;
+      }
+    }
+    
+    function getIcon(file) {
+      if (!file) return '📄';
+      const icons = {
+        'go': '🐹',
+        'javascript': '📜',
+        'typescript': '📘',
+        'python': '🐍',
+        'rust': '🦀',
+        'image': '🖼️',
+        'audio': '🎵',
+        'video': '🎬',
+        'pdf': '📕',
+        'epub': '📖',
+      };
+      return icons[file.lang] || '📄';
+    }
+    
+    function updateView() {
+      document.querySelectorAll('nav a').forEach(a => {
+        a.classList.toggle('active', a.dataset.view === currentView);
+      });
+      
+      if (currentView === 'tree') {
+        loadTree();
+      } else if (currentView === 'metrics') {
+        document.getElementById('sidebar').innerHTML = '';
+        loadMetrics();
+      } else if (currentView === 'graph') {
+        document.getElementById('sidebar').innerHTML = '<div class="loading">Graph view coming soon...</div>';
+        document.getElementById('metrics').innerHTML = '';
+        document.getElementById('details').innerHTML = '';
+      }
+    }
+    
+    // Navigation
+    document.querySelectorAll('nav a').forEach(a => {
+      a.addEventListener('click', (e) => {
+        e.preventDefault();
+        currentView = a.dataset.view;
+        updateView();
+      });
+    });
+    
+    // Load on start
+    loadProject();
+  </script>
+</body>
+</html>

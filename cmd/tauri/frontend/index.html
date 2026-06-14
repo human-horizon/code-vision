@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Vision</title>
+  <link rel="stylesheet" href="/src/styles.css">
+  <script type="module" src="/src/main.js"></script>
+</head>
+<body>
+  <div id="app">
+    <header>
+      <h1>📁 Vision</h1>
+      <nav>
+        <a href="#" class="active" data-view="tree">Tree</a>
+        <a href="#" data-view="metrics">Metrics</a>
+        <a href="#" data-view="graph">Graph</a>
+      </nav>
+    </header>
+    
+    <main>
+      <aside class="sidebar" id="sidebar">
+        <div class="loading">Loading...</div>
+      </aside>
+      
+      <div class="content" id="content">
+        <div class="metrics-grid" id="metrics"></div>
+        <div id="details"></div>
+      </div>
+    </main>
+    
+    <footer id="status">Ready</footer>
+  </div>
+</body>
+</html>

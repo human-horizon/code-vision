@@ -1,0 +1,21 @@
+node_modules/
+pnpm-lock.yaml
+.env
+*.log
+bin/
+coverage.out
+coverage.html
+
+# Code Vision output
+code-vision/
+
+# Tauri
+cmd/tauri/src-tauri/target/
+
+# IDE
+.idea/
+.vscode/
+
+# OS
+.DS_Store
+Thumbs.db

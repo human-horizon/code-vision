@@ -1,0 +1,27 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Vision",
+  "version": "0.1.0",
+  "identifier": "com.humanhorizon.vision",
+  "build": {
+    "devtools": true,
+    "frontendDist": "../webview/frontend/dist",
+    "devUrl": "http://localhost:5173",
+    "beforeDevCommand": "cd ../webview/frontend && pnpm dev"
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [
+      {
+        "title": "Vision - Code Visualization",
+        "width": 1400,
+        "height": 900,
+        "resizable": true,
+        "fullscreen": false
+      }
+    ],
+    "security": {
+      "csp": null
+    }
+  }
+}

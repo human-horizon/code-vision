@@ -1,0 +1,127 @@
+version: '3'
+
+tasks:
+  # Build commands
+  build:
+    desc: Build Go binaries
+    cmds:
+      - go build -o bin/code-vision ./cmd/code-vision
+      - go build -o bin/tui ./cmd/tui
+
+  build:vision:
+    desc: Build CLI binary
+    cmds:
+      - go build -o bin/code-vision ./cmd/code-vision
+
+  build:tui:
+    desc: Build TUI binary
+    cmds:
+      - go build -o bin/tui ./cmd/tui
+
+
+  build:tauri:
+    desc: Build Tauri desktop app
+    dir: cmd/tauri
+    cmds:
+      - pnpm install
+      - pnpm tauri build
+
+  # Run commands
+  run:cli:
+    desc: Run CLI with sample project
+    cmds:
+      - go run ./cmd/code-vision/main.go analyze .
+
+  generate:
+    desc: Generate markdown Vision output
+    cmds:
+      - go run ./cmd/code-vision/main.go generate . --out ./code-vision --mode md
+
+  generate:html:
+    desc: Generate HTML Vision output
+    cmds:
+      - go run ./cmd/code-vision/main.go generate . --out ./code-vision --mode html
+
+  generate:all:
+    desc: Generate Markdown and HTML Vision output
+    cmds:
+      - go run ./cmd/code-vision/main.go generate . --out ./code-vision --mode all
+
+  watch:
+    desc: Watch project and update Vision output
+    cmds:
+      - go run ./cmd/code-vision/main.go watch . --out ./code-vision --mode md
+
+  run:tui:
+    desc: Run TUI
+    cmds:
+      - go run ./cmd/tui/main.go .
+
+
+  run:tauri:
+    desc: Run Tauri desktop app
+    dir: cmd/tauri
+    cmds:
+      - pnpm tauri dev
+
+  # Development
+  dev:cli:
+    desc: Watch and run CLI
+    cmds:
+      - air -c .air.toml 2>/dev/null || go run ./cmd/code-vision/main.go analyze .
+
+  dev:frontend:
+    desc: Run frontend dev server
+    dir: cmd/webview/frontend
+    cmds:
+      - pnpm install 2>/dev/null || true
+      - pnpm vite
+
+  # Testing
+  test:
+    desc: Run tests
+    cmds:
+      - go test ./...
+
+  test:coverage:
+    desc: Run tests with coverage
+    cmds:
+      - go test -coverprofile=coverage.out ./...
+      - go tool cover -html=coverage.out -o coverage.html
+
+  # Linting
+  lint:
+    desc: Run linters
+    cmds:
+      - go vet ./...
+      - gofmt -l .
+
+  fmt:
+    desc: Format code
+    cmds:
+      - gofmt -w .
+      - goimports -w . 2>/dev/null || true
+
+  # Utilities
+  clean:
+    desc: Clean build artifacts
+    cmds:
+      - rm -rf bin/
+      - rm -f coverage.out coverage.html
+
+  deps:
+    desc: Download and tidy dependencies
+    cmds:
+      - go mod download
+      - go mod tidy
+
+  deps:update:
+    desc: Update dependencies
+    cmds:
+      - go get -u ./...
+
+  # Help
+  help:
+    desc: Show this help
+    cmds:
+      - grep -E '^  [a-zA-Z]+:' Taskfile.yml | sed 's/  / /'
