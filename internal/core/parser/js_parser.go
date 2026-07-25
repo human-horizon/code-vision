@@ -115,7 +115,7 @@ func (p *JSParser) extractOutline(content string) []model.Export {
 	outline := make([]model.Export, 0)
 	seen := make(map[string]bool)
 
-	add := func(name, kind, signature string, index int) {
+	addWithParsed := func(name, kind, signature string, parsed *model.SignatureInfo, index int) {
 		if name == "" || !isTopLevel(content, index) {
 			return
 		}
@@ -125,11 +125,12 @@ func (p *JSParser) extractOutline(content string) []model.Export {
 		}
 		seen[key] = true
 		outline = append(outline, model.Export{
-			Name:      name,
-			Kind:      kind,
-			Line:      lineNumber(content, index),
-			Signature: compactSpaces(signature),
-			Doc:       docBefore(content, index),
+			Name:            name,
+			Kind:            kind,
+			Line:            lineNumber(content, index),
+			Signature:       compactSpaces(signature),
+			ParsedSignature: parsed,
+			Doc:             docBefore(content, index),
 		})
 	}
 
@@ -138,7 +139,7 @@ func (p *JSParser) extractOutline(content string) []model.Export {
 		kind      string
 		nameGroup int
 	}{
-		{regexp.MustCompile(`(?m)^\s*(?:export\s+(?:default\s+)?)?(?:async\s+)?function\s*\*?\s*([A-Za-z_$][\w$]*)\s*\([^\n{;]*`), "function", 1},
+		{regexp.MustCompile(`(?m)^\s*(?:export\s+(?:default\s+)?)?(?:async\s+)?function\s*\*?\s*([A-Za-z_$][\w$]*)\s*\(([^\n{;)]*)\)(?:\s*:\s*([^{=;\n]+))?`), "function", 1},
 		{regexp.MustCompile(`(?m)^\s*(?:export\s+(?:default\s+)?)?class\s+([A-Za-z_$][\w$]*)(?:\s+extends\s+[^\n{]+)?(?:\s+implements\s+[^\n{]+)?`), "class", 1},
 		{regexp.MustCompile(`(?m)^\s*(?:export\s+)?interface\s+([A-Za-z_$][\w$]*)(?:\s+extends\s+[^\n{]+)?`), "interface", 1},
 		{regexp.MustCompile(`(?m)^\s*(?:export\s+)?type\s+([A-Za-z_$][\w$]*)\s*=\s*[^;\n]+`), "type", 1},
@@ -158,7 +159,19 @@ func (p *JSParser) extractOutline(content string) []model.Export {
 			}
 			name := content[nameStart:nameEnd]
 			signature := firstLine(content[match[0]:match[1]])
-			add(name, declaration.kind, signature, match[0])
+			parsed := (*model.SignatureInfo)(nil)
+			if declaration.kind == "function" && len(match) >= 8 {
+				params := ""
+				if match[4] >= 0 && match[5] >= 0 {
+					params = content[match[4]:match[5]]
+				}
+				ret := ""
+				if match[6] >= 0 && match[7] >= 0 {
+					ret = strings.TrimSpace(content[match[6]:match[7]])
+				}
+				parsed = parseJSSignature(name, params, ret)
+			}
+			addWithParsed(name, declaration.kind, signature, parsed, match[0])
 		}
 	}
 
@@ -167,13 +180,13 @@ func (p *JSParser) extractOutline(content string) []model.Export {
 		items := strings.Split(content[match[2]:match[3]], ",")
 		for _, item := range items {
 			name := strings.TrimSpace(strings.Split(item, " as ")[0])
-			add(name, "export", "export { "+strings.TrimSpace(item)+" }", match[0])
+			addWithParsed(name, "export", "export { "+strings.TrimSpace(item)+" }", nil, match[0])
 		}
 	}
 
 	moduleExportRe := regexp.MustCompile(`(?m)^\s*module\.exports\s*=\s*([^\n;]+)`)
 	for _, match := range moduleExportRe.FindAllStringSubmatchIndex(content, -1) {
-		add("module.exports", "commonjs", firstLine(content[match[0]:match[1]]), match[0])
+		addWithParsed("module.exports", "commonjs", firstLine(content[match[0]:match[1]]), nil, match[0])
 	}
 
 	return outline
@@ -299,6 +312,32 @@ func compactDoc(doc string) string {
 
 func compactSpaces(value string) string {
 	return strings.Join(strings.Fields(value), " ")
+}
+
+func parseJSSignature(name, params, ret string) *model.SignatureInfo {
+	info := &model.SignatureInfo{
+		Name:    name,
+		Params:  []model.Parameter{},
+		Returns: []string{},
+	}
+	for _, p := range strings.Split(params, ",") {
+		p = strings.TrimSpace(p)
+		if p == "" {
+			continue
+		}
+		param := model.Parameter{}
+		if idx := strings.Index(p, ":"); idx > 0 {
+			param.Name = strings.TrimSpace(p[:idx])
+			param.Type = strings.TrimSpace(p[idx+1:])
+		} else {
+			param.Type = p
+		}
+		info.Params = append(info.Params, param)
+	}
+	if ret != "" {
+		info.Returns = append(info.Returns, ret)
+	}
+	return info
 }
 
 func firstLine(value string) string {

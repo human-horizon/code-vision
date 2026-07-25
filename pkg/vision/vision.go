@@ -21,7 +21,7 @@ type Options struct {
 func DefaultOptions() *Options {
 	return &Options{
 		Depth:   10,
-		Exclude: []string{".git", "node_modules", "vendor", ".venv", "vision", ".opencode"},
+		Exclude: []string{".git", "node_modules", "vendor", ".venv", ".opencode", "target", "dist", "build", OutputDir},
 	}
 }
 

@@ -45,7 +45,7 @@ func (p *GoParser) Parse(path string) (*model.File, error) {
 	}
 
 	imports := extractGoImports(fset, node.Imports)
-	exports := extractGoOutline(fset, node)
+	exports := extractGoOutline(fset, node, content)
 
 	file := &model.File{
 		Path:    path,
@@ -94,37 +94,44 @@ func extractGoImports(fset *token.FileSet, imports []*ast.ImportSpec) []model.Im
 	return result
 }
 
-func extractGoOutline(fset *token.FileSet, node *ast.File) []model.Export {
+func extractGoOutline(fset *token.FileSet, node *ast.File, content []byte) []model.Export {
 	exports := make([]model.Export, 0)
 
 	for _, decl := range node.Decls {
 		switch d := decl.(type) {
 		case *ast.FuncDecl:
-			exports = append(exports, describeFuncDecl(fset, d))
+			exports = append(exports, describeFuncDecl(fset, d, content))
 		case *ast.GenDecl:
-			exports = append(exports, describeGenDecl(fset, d)...)
+			exports = append(exports, describeGenDecl(fset, d, content)...)
 		}
 	}
 
 	return exports
 }
 
-func describeFuncDecl(fset *token.FileSet, decl *ast.FuncDecl) model.Export {
+func describeFuncDecl(fset *token.FileSet, decl *ast.FuncDecl, content []byte) model.Export {
 	kind := "function"
 	if decl.Recv != nil {
 		kind = "method"
 	}
 
+	startLine := fset.Position(decl.Pos()).Line
+	endLine := fset.Position(decl.End()).Line
+
 	return model.Export{
-		Name:      goFuncName(fset, decl),
-		Kind:      kind,
-		Line:      fset.Position(decl.Pos()).Line,
-		Signature: goFuncSignature(fset, decl),
-		Doc:       cleanGoDoc(decl.Doc),
+		Name:            goFuncName(fset, decl),
+		Kind:            kind,
+		Line:            startLine,
+		StartLine:       startLine,
+		EndLine:         endLine,
+		Signature:       goFuncSignature(fset, decl),
+		ParsedSignature: goFuncParsedSignature(fset, decl),
+		Doc:             cleanGoDoc(decl.Doc),
+		Source:          extractLines(content, startLine, endLine),
 	}
 }
 
-func describeGenDecl(fset *token.FileSet, decl *ast.GenDecl) []model.Export {
+func describeGenDecl(fset *token.FileSet, decl *ast.GenDecl, content []byte) []model.Export {
 	result := make([]model.Export, 0, len(decl.Specs))
 	for _, spec := range decl.Specs {
 		switch s := spec.(type) {
@@ -136,22 +143,32 @@ func describeGenDecl(fset *token.FileSet, decl *ast.GenDecl) []model.Export {
 			case *ast.InterfaceType:
 				kind = "interface"
 			}
+			startLine := fset.Position(s.Pos()).Line
+			endLine := fset.Position(s.End()).Line
 			result = append(result, model.Export{
 				Name:      s.Name.Name,
 				Kind:      kind,
-				Line:      fset.Position(s.Pos()).Line,
+				Line:      startLine,
+				StartLine: startLine,
+				EndLine:   endLine,
 				Signature: typeSignature(fset, decl.Tok, s),
 				Doc:       firstNonEmptyDoc(cleanGoDoc(s.Doc), cleanGoDoc(decl.Doc)),
+				Source:    extractLines(content, startLine, endLine),
 			})
 		case *ast.ValueSpec:
 			kind := strings.ToLower(decl.Tok.String())
 			for i, name := range s.Names {
+				startLine := fset.Position(name.Pos()).Line
+				endLine := fset.Position(s.End()).Line
 				result = append(result, model.Export{
 					Name:      name.Name,
 					Kind:      kind,
-					Line:      fset.Position(name.Pos()).Line,
+					Line:      startLine,
+					StartLine: startLine,
+					EndLine:   endLine,
 					Signature: valueSignature(fset, decl.Tok, s, i),
 					Doc:       firstNonEmptyDoc(cleanGoDoc(s.Doc), cleanGoDoc(decl.Doc)),
+					Source:    extractLines(content, startLine, endLine),
 				})
 			}
 		}
@@ -194,6 +211,50 @@ func fieldListString(fset *token.FileSet, fields *ast.FieldList) string {
 		return "()"
 	}
 	return "(" + fieldListInnerString(fset, fields) + ")"
+}
+
+func goFuncParsedSignature(fset *token.FileSet, decl *ast.FuncDecl) *model.SignatureInfo {
+	info := &model.SignatureInfo{
+		Name:    decl.Name.Name,
+		Params:  goFieldListParams(fset, decl.Type.Params),
+		Returns: goFieldListTypes(fset, decl.Type.Results),
+	}
+	if info.Params == nil {
+		info.Params = []model.Parameter{}
+	}
+	if info.Returns == nil {
+		info.Returns = []string{}
+	}
+	return info
+}
+
+func goFieldListParams(fset *token.FileSet, fields *ast.FieldList) []model.Parameter {
+	if fields == nil {
+		return nil
+	}
+	var result []model.Parameter
+	for _, field := range fields.List {
+		typeText := goNodeString(fset, field.Type)
+		if len(field.Names) == 0 {
+			result = append(result, model.Parameter{Name: "", Type: typeText})
+			continue
+		}
+		for _, name := range field.Names {
+			result = append(result, model.Parameter{Name: name.Name, Type: typeText})
+		}
+	}
+	return result
+}
+
+func goFieldListTypes(fset *token.FileSet, fields *ast.FieldList) []string {
+	if fields == nil {
+		return nil
+	}
+	var result []string
+	for _, field := range fields.List {
+		result = append(result, goNodeString(fset, field.Type))
+	}
+	return result
 }
 
 func fieldListInnerString(fset *token.FileSet, fields *ast.FieldList) string {
@@ -290,6 +351,20 @@ func goNodeString(fset *token.FileSet, node any) string {
 		return ""
 	}
 	return strings.TrimSpace(buf.String())
+}
+
+func extractLines(content []byte, startLine, endLine int) string {
+	lines := strings.Split(string(content), "\n")
+	if startLine < 1 {
+		startLine = 1
+	}
+	if endLine > len(lines) {
+		endLine = len(lines)
+	}
+	if startLine > endLine {
+		return ""
+	}
+	return strings.Join(lines[startLine-1:endLine], "\n")
 }
 
 // FormatNode returns formatted Go source from AST.

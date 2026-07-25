@@ -4,17 +4,22 @@ export default {
   theme: {
     extend: {
       colors: {
-        vision: {
-          bg: '#0d1117',
-          surface: '#161b22',
-          border: '#30363d',
-          text: '#e6edf3',
-          muted: '#7d8590',
-          accent: '#58a6ff',
-          green: '#3fb950',
-          yellow: '#d29922',
-          red: '#f85149',
-          purple: '#a371f7',
+        gruvbox: {
+          bg: '#282828',
+          bg0_h: '#1d2021',
+          bg0_s: '#32302f',
+          bg1: '#3c3836',
+          bg2: '#504945',
+          bg3: '#665c54',
+          fg: '#ebdbb2',
+          gray: '#928374',
+          red: '#cc241d',
+          green: '#98971a',
+          yellow: '#d79921',
+          blue: '#458588',
+          purple: '#b16286',
+          aqua: '#689d6a',
+          orange: '#d65d0e',
         },
       },
     },

@@ -1,3 +1,15 @@
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
+
+@layer base {
+  body {
+    @apply bg-gruvbox-bg text-gruvbox-fg;
+  }
+}
+
+@layer components {
+  .highlight pre {
+    @apply overflow-auto rounded-lg border border-gruvbox-bg2 bg-gruvbox-bg0_h p-4;
+  }
+}

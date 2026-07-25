@@ -1,7 +1,6 @@
 [workspace]
 members = [
-    "crates/vision-core",
-    "crates/vision-gpui",
+    "cmd/tauri/src-tauri",
 ]
 
 [workspace.package]

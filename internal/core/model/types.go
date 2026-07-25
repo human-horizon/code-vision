@@ -10,6 +10,7 @@ const (
 	LangPython     Language = "python"
 	LangRust       Language = "rust"
 	LangCSS        Language = "css"
+	LangC          Language = "c"
 	LangJSON       Language = "json"
 	LangMarkdown   Language = "markdown"
 	LangImage      Language = "image"
@@ -37,13 +38,30 @@ type Import struct {
 	Line int        // line number
 }
 
+// Parameter represents a function/method parameter
+type Parameter struct {
+	Name string // parameter name
+	Type string // parameter type
+}
+
+// SignatureInfo represents a parsed function/method signature
+type SignatureInfo struct {
+	Name    string      // function/method name
+	Params  []Parameter // parameters
+	Returns []string    // return types
+}
+
 // Export represents exported item
 type Export struct {
-	Name      string // exported name
-	Kind      string // function, type, variable, const, method, interface, struct
-	Line      int    // line number
-	Signature string // full signature (e.g. func main(), type Config struct)
-	Doc       string // documentation comment
+	Name            string         // exported name
+	Kind            string         // function, type, variable, const, method, interface, struct
+	Line            int            // line number
+	StartLine       int            // start line of source range
+	EndLine         int            // end line of source range
+	Signature       string         // full signature (e.g. func main(), type Config struct)
+	ParsedSignature *SignatureInfo // structured signature (optional)
+	Doc             string         // documentation comment
+	Source          string         // source code of the symbol
 }
 
 // FileMetrics contains code metrics

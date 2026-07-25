@@ -255,6 +255,8 @@ func detectLanguage(path string) model.Language {
 		return model.LangJavaScript
 	case ".ts", ".tsx", ".mts":
 		return model.LangTypeScript
+	case ".c", ".h":
+		return model.LangC
 	case ".py":
 		return model.LangPython
 	case ".rs":

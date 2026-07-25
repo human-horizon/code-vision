@@ -21,10 +21,10 @@ tasks:
 
   build:tauri:
     desc: Build Tauri desktop app
-    dir: cmd/tauri
     cmds:
-      - pnpm install
-      - pnpm tauri build
+      - task: build:frontend
+      - GONOSUMCHECK=* GONOSUMDB=* GOFLAGS=-mod=mod GOOS=darwin GOARCH=arm64 go build -o cmd/tauri/src-tauri/binaries/code-vision-sidecar-aarch64-apple-darwin ./cmd/code-vision
+      - cd cmd/tauri && cargo tauri build
 
   # Run commands
   run:cli:
@@ -33,24 +33,29 @@ tasks:
       - go run ./cmd/code-vision/main.go analyze .
 
   generate:
-    desc: Generate markdown Vision output
-    cmds:
-      - go run ./cmd/code-vision/main.go generate . --out ./code-vision --mode md
-
-  generate:html:
     desc: Generate HTML Vision output
     cmds:
-      - go run ./cmd/code-vision/main.go generate . --out ./code-vision --mode html
-
-  generate:all:
-    desc: Generate Markdown and HTML Vision output
-    cmds:
-      - go run ./cmd/code-vision/main.go generate . --out ./code-vision --mode all
+      - go run ./cmd/code-vision/main.go generate . --out ./code-vision
 
   watch:
-    desc: Watch project and update Vision output
+    desc: Watch project and serve HTML/SPA with live reload
     cmds:
-      - go run ./cmd/code-vision/main.go watch . --out ./code-vision --mode md
+      - task: build:frontend
+      - go run ./cmd/code-vision/main.go watch . --port 8080 --open
+
+  build:frontend:
+    desc: Build Solid.js frontend for watch/generate
+    dir: cmd/webview/frontend
+    cmds:
+      - npm install --cache ~/.npm-cache-cv 2>/dev/null || true
+      - npm run build
+
+  dev:frontend:
+    desc: Run frontend dev server
+    dir: cmd/webview/frontend
+    cmds:
+      - npm install --cache ~/.npm-cache-cv 2>/dev/null || true
+      - npm run dev
 
   run:tui:
     desc: Run TUI
@@ -60,22 +65,16 @@ tasks:
 
   run:tauri:
     desc: Run Tauri desktop app
-    dir: cmd/tauri
     cmds:
-      - pnpm tauri dev
+      - task: build:frontend
+      - GONOSUMCHECK=* GONOSUMDB=* GOFLAGS=-mod=mod GOOS=darwin GOARCH=arm64 go build -o cmd/tauri/src-tauri/binaries/code-vision-sidecar-aarch64-apple-darwin ./cmd/code-vision
+      - cd cmd/tauri && cargo tauri dev
 
   # Development
   dev:cli:
     desc: Watch and run CLI
     cmds:
       - air -c .air.toml 2>/dev/null || go run ./cmd/code-vision/main.go analyze .
-
-  dev:frontend:
-    desc: Run frontend dev server
-    dir: cmd/webview/frontend
-    cmds:
-      - pnpm install 2>/dev/null || true
-      - pnpm vite
 
   # Testing
   test:

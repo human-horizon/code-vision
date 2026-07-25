@@ -50,7 +50,10 @@ func DefaultRegistry() *ParserRegistry {
 	r := NewRegistry()
 	r.Register(NewGoParser())
 	r.Register(NewJSParser())
+	r.Register(NewPythonParser())
+	r.Register(NewRustParser())
 	r.Register(NewJSONParser())
+	r.Register(NewCParser())
 	return r
 }
 

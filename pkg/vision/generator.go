@@ -1,7 +1,6 @@
 package vision
 
 import (
-	"bufio"
 	"encoding/json"
 	"fmt"
 	"html"
@@ -11,40 +10,27 @@ import (
 	"sort"
 	"strings"
 
+	chromahtml "github.com/alecthomas/chroma/v2/formatters/html"
+	"github.com/alecthomas/chroma/v2/lexers"
+	"github.com/alecthomas/chroma/v2/styles"
 	"github.com/human-horizon/code-vision/internal/core/model"
 )
 
 const OutputDir = "code-vision"
 
-type RenderMode string
-
-const (
-	RenderModeMarkdown RenderMode = "md"
-	RenderModeHTML     RenderMode = "html"
-	RenderModeAll      RenderMode = "all"
-)
-
 type RenderOptions struct {
 	OutDir string
-	Mode   RenderMode
 }
 
 func DefaultRenderOptions(projectRoot string) RenderOptions {
 	return RenderOptions{
 		OutDir: OutputDir,
-		Mode:   RenderModeMarkdown,
 	}
 }
 
 func NormalizeRenderOptions(projectRoot string, opts RenderOptions) (RenderOptions, error) {
 	if opts.OutDir == "" {
 		opts.OutDir = OutputDir
-	}
-	if opts.Mode == "" {
-		opts.Mode = RenderModeMarkdown
-	}
-	if opts.Mode != RenderModeMarkdown && opts.Mode != RenderModeHTML && opts.Mode != RenderModeAll {
-		return opts, fmt.Errorf("unsupported mode %q", opts.Mode)
 	}
 
 	expandedOut, err := expandHomePath(opts.OutDir)
@@ -82,7 +68,6 @@ func expandHomePath(path string) (string, error) {
 	return path, nil
 }
 
-// GenerateReports performs a full clean generation of Vision output.
 func GenerateReports(project *model.Project, path string) error {
 	opts := DefaultRenderOptions(path)
 	return GenerateReportsWithOptions(project, path, opts)
@@ -99,7 +84,6 @@ func GenerateReportsWithOptions(project *model.Project, path string, opts Render
 	return writeReports(project, options, true)
 }
 
-// UpdateReports updates Vision output without cleaning existing files.
 func UpdateReports(project *model.Project, path string) error {
 	opts := DefaultRenderOptions(path)
 	return UpdateReportsWithOptions(project, path, opts)
@@ -113,48 +97,51 @@ func UpdateReportsWithOptions(project *model.Project, path string, opts RenderOp
 	return writeReports(project, options, false)
 }
 
-func writeReports(project *model.Project, opts RenderOptions, cleanFiles bool) error {
+func writeReports(project *model.Project, opts RenderOptions, clean bool) error {
 	if err := os.MkdirAll(opts.OutDir, 0755); err != nil {
 		return fmt.Errorf("create output dir: %w", err)
 	}
-
-	if opts.Mode == RenderModeMarkdown || opts.Mode == RenderModeAll {
-		if err := writeMarkdownReports(project, opts.OutDir, cleanFiles); err != nil {
-			return err
-		}
-	}
-	if opts.Mode == RenderModeHTML || opts.Mode == RenderModeAll {
-		if err := writeHTMLReports(project, opts.OutDir, cleanFiles); err != nil {
-			return err
-		}
-	}
-
-	return nil
-}
-
-func writeMarkdownReports(project *model.Project, outDir string, cleanFiles bool) error {
-	if err := os.WriteFile(filepath.Join(outDir, "README.md"), []byte(genReadme(project)), 0644); err != nil {
-		return fmt.Errorf("write README.md: %w", err)
-	}
-	fmt.Printf("Generated: %s\n", filepath.Join(outDir, "README.md"))
-
-	if cleanFiles {
-		return GenerateFileDescriptionsTo(project, outDir)
-	}
-	return UpdateFileDescriptionsTo(project, outDir)
+	return writeHTMLReports(project, opts.OutDir, clean)
 }
 
 func writeHTMLReports(project *model.Project, outDir string, clean bool) error {
-	htmlDir := filepath.Join(outDir, "html")
 	if clean {
-		if err := os.RemoveAll(htmlDir); err != nil {
+		if err := os.RemoveAll(outDir); err != nil {
 			return fmt.Errorf("clean html dir: %w", err)
 		}
 	}
-	filesDir := filepath.Join(htmlDir, "files")
-	if err := os.MkdirAll(filesDir, 0755); err != nil {
-		return fmt.Errorf("create html files dir: %w", err)
+
+	sourceLinkFn := func(relPath string) string {
+		filesDir := filepath.Join(outDir, "files")
+		pagePath := filepath.Join(filesDir, relPath+".html")
+		pageAbs, err := filepath.Abs(pagePath)
+		if err != nil {
+			pageAbs = pagePath
+		}
+		return relLink(pageAbs, filepath.Join(project.Root, relPath))
 	}
+
+	pages, err := BuildHTMLReports(project, sourceLinkFn)
+	if err != nil {
+		return err
+	}
+
+	for key, data := range pages {
+		fullPath := filepath.Join(outDir, key)
+		if err := os.MkdirAll(filepath.Dir(fullPath), 0755); err != nil {
+			return fmt.Errorf("create html dir: %w", err)
+		}
+		if err := os.WriteFile(fullPath, data, 0644); err != nil {
+			return fmt.Errorf("write html file: %w", err)
+		}
+	}
+	fmt.Printf("Generated: %s\n", filepath.Join(outDir, "index.html"))
+	return nil
+}
+
+func BuildHTMLReports(project *model.Project, sourceLinkFn func(relPath string) string) (map[string][]byte, error) {
+	pages := make(map[string][]byte)
+	pages["index.html"] = buildIndexPage(project)
 
 	for _, file := range project.Files {
 		base := filepath.Base(file.Path)
@@ -165,30 +152,22 @@ func writeHTMLReports(project *model.Project, outDir string, clean bool) error {
 		if err != nil || strings.HasPrefix(relPath, "..") || relPath == "." {
 			continue
 		}
-		pagePath := filepath.Join(filesDir, relPath+".html")
-		if err := os.MkdirAll(filepath.Dir(pagePath), 0755); err != nil {
-			return fmt.Errorf("create html file dir: %w", err)
-		}
-		pageAbs, err := filepath.Abs(pagePath)
-		if err != nil {
-			pageAbs = pagePath
-		}
-		sourceLink := relLink(pageAbs, file.Path)
-		content := describeFile(&file, relPath, sourceLink)
-		if err := os.WriteFile(pagePath, []byte(renderFileHTML(project, relPath, content)), 0644); err != nil {
-			return fmt.Errorf("write html file page: %w", err)
-		}
+		key := filepath.ToSlash(filepath.Join("files", relPath+".html"))
+		sourceLink := sourceLinkFn(relPath)
+		pages[key] = buildFilePage(&file, relPath, sourceLink)
 	}
 
-	indexPath := filepath.Join(htmlDir, "index.html")
-	if err := os.WriteFile(indexPath, []byte(renderIndexHTML(project)), 0644); err != nil {
-		return fmt.Errorf("write html index: %w", err)
-	}
-	fmt.Printf("Generated: %s\n", indexPath)
-	return nil
+	return pages, nil
 }
 
-func renderIndexHTML(project *model.Project) string {
+func buildFilePage(file *model.File, relPath string, sourceLink string) []byte {
+	content := describeFile(file, relPath, sourceLink)
+	h := mdBodyToHTML(content)
+	nav := fmt.Sprintf(`<nav><a href="%s">← Back to index</a></nav>`, htmlBackLink(relPath))
+	return []byte(wrapHTML(relPath+" — Code Vision", nav+"<main>"+h+"</main>"))
+}
+
+func buildIndexPage(project *model.Project) []byte {
 	var items strings.Builder
 	for _, file := range project.Files {
 		relPath, err := filepath.Rel(project.Root, file.Path)
@@ -196,17 +175,12 @@ func renderIndexHTML(project *model.Project) string {
 			continue
 		}
 		link := filepath.ToSlash(filepath.Join("files", relPath+".html"))
-		items.WriteString(fmt.Sprintf(`<li><a href="%s">%s %s</a></li>`, html.EscapeString(link), html.EscapeString(langIcon(string(file.Lang))), html.EscapeString(filepath.ToSlash(relPath))))
+		icon := langIcon(string(file.Lang))
+		fmt.Fprintf(&items, `<li><a href="%s"><span class="fi">%s</span> %s</a></li>`, html.EscapeString(link), icon, html.EscapeString(filepath.ToSlash(relPath)))
 		items.WriteString("\n")
 	}
-	body := fmt.Sprintf(`<h1>🧭 %s</h1><p>Generated by Vision.</p><ul>%s</ul>`, html.EscapeString(project.Name), items.String())
-	return htmlPage(project.Name+" - Vision", body)
-}
-
-func renderFileHTML(project *model.Project, relPath string, markdown string) string {
-	backLink := htmlBackLink(relPath)
-	body := fmt.Sprintf(`<p><a href="%s">← Back to index</a></p><pre>%s</pre>`, html.EscapeString(backLink), html.EscapeString(markdown))
-	return htmlPage(relPath+" - Vision", body)
+	body := fmt.Sprintf(`<h1>🧭 %s</h1><p>Generated by Code Vision.</p><ul>%s</ul>`, html.EscapeString(project.Name), items.String())
+	return []byte(wrapHTML(project.Name+" — Code Vision", body))
 }
 
 func htmlBackLink(relPath string) string {
@@ -218,72 +192,259 @@ func htmlBackLink(relPath string) string {
 	return strings.Repeat("../", depth) + "index.html"
 }
 
-func htmlPage(title string, body string) string {
-	return fmt.Sprintf(`<!doctype html>
+func mdBodyToHTML(md string) string {
+	lines := strings.Split(md, "\n")
+	var buf strings.Builder
+	inList := false
+	inDetails := false
+	inCode := false
+	var codeLines []string
+	var codeLang string
+
+	flushList := func() {
+		if inList {
+			buf.WriteString("</ul>\n")
+			inList = false
+		}
+	}
+	closeDetails := func() {
+		flushList()
+		if inDetails {
+			buf.WriteString("</details>\n")
+			inDetails = false
+		}
+	}
+	flushCode := func() {
+		if !inCode {
+			return
+		}
+		inCode = false
+		source := strings.Join(codeLines, "\n")
+		codeLines = nil
+		highlighted, err := highlightCode(source, codeLang)
+		if err != nil {
+			highlighted = "<pre><code>" + html.EscapeString(source) + "</code></pre>"
+		}
+		buf.WriteString("<div class=\"highlight\">\n")
+		buf.WriteString(highlighted)
+		buf.WriteString("\n</div>\n")
+	}
+
+	for _, line := range lines {
+		if inCode {
+			if strings.TrimSpace(line) == "```" {
+				flushCode()
+				continue
+			}
+			codeLines = append(codeLines, line)
+			continue
+		}
+
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" {
+			flushList()
+			continue
+		}
+		if strings.HasPrefix(line, "# ") {
+			closeDetails()
+			buf.WriteString("<h1>" + inlineHTML(line[2:]) + "</h1>\n")
+			continue
+		}
+		if strings.HasPrefix(line, "## ") {
+			closeDetails()
+			buf.WriteString("<details>\n<summary>" + inlineHTML(line[3:]) + "</summary>\n")
+			inDetails = true
+			continue
+		}
+		if strings.HasPrefix(line, "### ") {
+			flushList()
+			buf.WriteString("<h3>" + inlineHTML(line[4:]) + "</h3>\n")
+			continue
+		}
+		if strings.HasPrefix(line, "> ") {
+			flushList()
+			buf.WriteString("<blockquote>" + inlineHTML(line[2:]) + "</blockquote>\n")
+			continue
+		}
+		if strings.HasPrefix(line, "- ") {
+			if !inList {
+				buf.WriteString("<ul>\n")
+				inList = true
+			}
+			buf.WriteString("<li>" + inlineHTML(line[2:]) + "</li>\n")
+			continue
+		}
+		if strings.HasPrefix(line, "```") {
+			flushList()
+			codeLang = strings.TrimSpace(line[3:])
+			inCode = true
+			continue
+		}
+		flushList()
+		buf.WriteString("<p>" + inlineHTML(line) + "</p>\n")
+	}
+	flushCode()
+	closeDetails()
+	return buf.String()
+}
+
+func highlightCode(source, lang string) (string, error) {
+	lexer := lexers.Get(lang)
+	if lexer == nil {
+		lexer = lexers.Fallback
+	}
+	style := styles.Get("gruvbox")
+	if style == nil {
+		style = styles.Fallback
+	}
+	formatter := chromahtml.New(chromahtml.Standalone(false), chromahtml.WithClasses(false))
+	iterator, err := lexer.Tokenise(nil, source)
+	if err != nil {
+		return "", err
+	}
+	var buf strings.Builder
+	if err := formatter.Format(&buf, style, iterator); err != nil {
+		return "", err
+	}
+	return buf.String(), nil
+}
+
+func highlightInlineCode(source, lang string) string {
+	highlighted, err := highlightCode(source, lang)
+	if err != nil {
+		return html.EscapeString(source)
+	}
+	re := regexp.MustCompile(`<code>(?s)(.*?)</code>`)
+	m := re.FindStringSubmatch(highlighted)
+	if len(m) < 2 {
+		return html.EscapeString(source)
+	}
+	inner := strings.TrimSpace(m[1])
+	inner = regexp.MustCompile(`^<span[^>]*><span[^>]*>`).ReplaceAllString(inner, "")
+	inner = regexp.MustCompile(`</span></span>$`).ReplaceAllString(inner, "")
+	return inner
+}
+
+func fileExtLang(relPath string) string {
+	ext := strings.ToLower(filepath.Ext(relPath))
+	switch ext {
+	case ".go":
+		return "go"
+	case ".js", ".jsx":
+		return "javascript"
+	case ".ts", ".tsx":
+		return "typescript"
+	case ".json":
+		return "json"
+	case ".css":
+		return "css"
+	case ".md":
+		return "markdown"
+	case ".yml", ".yaml":
+		return "yaml"
+	case ".c", ".h":
+		return "c"
+	case ".toml":
+		return "toml"
+	case ".dockerfile":
+		return "dockerfile"
+	default:
+		return "text"
+	}
+}
+
+func chromaLang(lang string) string {
+	m := map[string]string{
+		"go":         "go",
+		"javascript": "javascript",
+		"typescript": "typescript",
+		"python":     "python",
+		"rust":       "rust",
+		"json":       "json",
+		"css":        "css",
+		"c":          "c",
+		"markdown":   "markdown",
+		"dockerfile": "dockerfile",
+		"makefile":   "makefile",
+		"yaml":       "yaml",
+		"yml":        "yaml",
+		"toml":       "toml",
+	}
+	if v, ok := m[strings.ToLower(lang)]; ok {
+		return v
+	}
+	return "text"
+}
+
+func inlineHTML(s string) string {
+	reBold := regexp.MustCompile(`\*\*(.+?)\*\*`)
+	s = reBold.ReplaceAllStringFunc(s, func(m string) string {
+		return "<strong>" + html.EscapeString(m[2:len(m)-2]) + "</strong>"
+	})
+	reCode2 := regexp.MustCompile("``(.+?)``")
+	s = reCode2.ReplaceAllString(s, "<code>$1</code>")
+	reCode := regexp.MustCompile("`(.+?)`")
+	s = reCode.ReplaceAllString(s, "<code>$1</code>")
+	reLink := regexp.MustCompile(`\[(.+?)\]\((.+?)\)`)
+	s = reLink.ReplaceAllString(s, `<a href="$2">$1</a>`)
+	return s
+}
+
+func wrapHTML(title string, body string) string {
+	const tmpl = `<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>%s</title>
 <style>
-body{margin:0;padding:32px;background:#0d1117;color:#e6edf3;font:15px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;max-width:1100px;margin-inline:auto}
-a{color:#58a6ff;text-decoration:none}a:hover{text-decoration:underline}ul{list-style:none;padding:0}li{padding:6px 0;border-bottom:1px solid #30363d}pre{white-space:pre-wrap;background:#161b22;border:1px solid #30363d;border-radius:12px;padding:20px;overflow:auto}
+*{margin:0;padding:0;box-sizing:border-box}
+body{background:#282828;color:#ebdbb2;font:15px/1.55 -apple-system,sans-serif;max-width:1100px;margin:32px auto;padding:0 32px}
+a{color:#83a598;text-decoration:none}a:hover{color:#8ec07c;text-decoration:underline}
+nav{margin-bottom:24px;padding-bottom:16px;border-bottom:1px solid #504945}
+ul{list-style:none;padding:0}li{padding:6px 0;border-bottom:1px solid #504945;white-space:nowrap;overflow-x:auto}li::-webkit-scrollbar{display:none}li{scrollbar-width:none;-ms-overflow-style:none}
+h1{font-size:1.6em;margin-bottom:12px;color:#fbf1c7}h2{font-size:1.2em;margin:24px 0 12px;padding-bottom:6px;border-bottom:1px solid #504945;color:#fbf1c7}h3{font-size:1em;margin:16px 0 8px;color:#fbf1c7}
+code{background:#1d2021;padding:2px 6px;border-radius:4px;font-size:.9em;color:#fabd2f}
+code.sig{background:transparent;padding:0;color:inherit}
+.sig-kw{color:#fe8019}
+.sig-name{color:#b8bb26}
+.sig-arg{color:#ebdbb2}
+.sig-type{color:#fabd2f}
+.sig-punct{color:#928374}
+pre{background:#1d2021;border:1px solid #504945;border-radius:8px;padding:16px;overflow:auto;margin:8px 0;max-height:60vh}
+p{margin:8px 0}.fi{width:24px;display:inline-block;text-align:center}
+blockquote{border-left:3px solid #83a598;padding-left:16px;margin:12px 0;color:#928374}
+details{border:1px solid #504945;border-radius:8px;margin:16px 0;background:#32302f;padding:16px}
+summary{margin:-16px -16px 12px;padding:12px 16px;cursor:pointer;font-weight:600;color:#ebdbb2;list-style:none}
+summary::-webkit-details-marker{display:none}
+details[open] summary{border-bottom:1px solid #504945;margin-bottom:16px}
+.highlight pre{background:#1d2021;border:1px solid #504945;border-radius:8px;padding:16px;overflow:auto;max-height:60vh}
 </style>
 </head>
-<body>%s</body>
+<body>%s
+<script>
+(function(){
+  if (window.__cvEvents || !window.EventSource) return;
+  try {
+    window.__cvEvents = new EventSource('/events');
+    window.__cvEvents.onmessage = function(e) {
+      if (e.data === 'reload') location.reload();
+    };
+  } catch (e) {}
+})();
+</script>
+</body>
 </html>
-`, html.EscapeString(title), body)
+`
+	return fmt.Sprintf(tmpl, html.EscapeString(title), body)
 }
 
-func genReadme(p *model.Project) string {
-	desc := detectDescription(p)
-	var b strings.Builder
-	b.WriteString(fmt.Sprintf("# 🧭 %s\n\n", p.Name))
-	if desc != "" {
-		b.WriteString(fmt.Sprintf("> %s\n\n", desc))
+func relLink(pagePath, sourcePath string) string {
+	rel, err := filepath.Rel(filepath.Dir(pagePath), sourcePath)
+	if err != nil {
+		return filepath.ToSlash(sourcePath)
 	}
-	b.WriteString("Generated by Vision.\n\n")
-	b.WriteString(fmt.Sprintf("- 📄 **Files:** %d\n", p.Meta.TotalFiles))
-	b.WriteString(fmt.Sprintf("- 📏 **Lines of Code:** %d\n", p.Meta.TotalLOC))
-	b.WriteString(fmt.Sprintf("- 🧩 **Modules:** %d\n", len(p.Modules)))
-	b.WriteString("\n## 📚 File Descriptions\n\n")
-	b.WriteString("- 📁 **files/** — markdown description for every project file.\n")
-	return b.String()
-}
-
-func detectDescription(p *model.Project) string {
-	readmePath := filepath.Join(p.Root, "README.md")
-	if data, err := os.ReadFile(readmePath); err == nil {
-		scanner := bufio.NewScanner(strings.NewReader(string(data)))
-		for scanner.Scan() {
-			line := strings.TrimSpace(scanner.Text())
-			if line == "" || strings.HasPrefix(line, "#") {
-				continue
-			}
-			if len(line) > 20 && len(line) < 200 {
-				return line
-			}
-		}
-	}
-
-	pkgPath := filepath.Join(p.Root, "package.json")
-	if data, err := os.ReadFile(pkgPath); err == nil {
-		var pkg struct {
-			Description string `json:"description"`
-		}
-		if json.Unmarshal(data, &pkg) == nil && pkg.Description != "" {
-			return pkg.Description
-		}
-	}
-
-	cargoPath := filepath.Join(p.Root, "Cargo.toml")
-	if data, err := os.ReadFile(cargoPath); err == nil {
-		if value := tomlValue(string(data), "description"); value != "" {
-			return value
-		}
-	}
-
-	return ""
+	return filepath.ToSlash(rel)
 }
 
 var skipPatterns = map[string]bool{
@@ -292,86 +453,19 @@ var skipPatterns = map[string]bool{
 	".gitkeep":  true,
 }
 
-// GenerateFileDescriptions creates vision/files/ with a clean full regeneration.
-func GenerateFileDescriptions(project *model.Project, path string) error {
-	return GenerateFileDescriptionsTo(project, filepath.Join(path, OutputDir))
-}
-
-func GenerateFileDescriptionsTo(project *model.Project, outDir string) error {
-	filesDir := filepath.Join(outDir, "files")
-	if err := os.RemoveAll(filesDir); err != nil {
-		return fmt.Errorf("clean files dir: %w", err)
-	}
-	return writeFileDescriptions(project, filesDir)
-}
-
-// UpdateFileDescriptions incrementally updates vision/files/ without cleaning.
-func UpdateFileDescriptions(project *model.Project, path string) error {
-	return UpdateFileDescriptionsTo(project, filepath.Join(path, OutputDir))
-}
-
-func UpdateFileDescriptionsTo(project *model.Project, outDir string) error {
-	return writeFileDescriptions(project, filepath.Join(outDir, "files"))
-}
-
-func writeFileDescriptions(project *model.Project, outDir string) error {
-	if err := os.MkdirAll(outDir, 0755); err != nil {
-		return fmt.Errorf("create files dir: %w", err)
-	}
-
-	for _, file := range project.Files {
-		base := filepath.Base(file.Path)
-		if skipPatterns[base] {
-			continue
-		}
-
-		relPath, err := filepath.Rel(project.Root, file.Path)
-		if err != nil || strings.HasPrefix(relPath, "..") || relPath == "." {
-			continue
-		}
-		if strings.HasPrefix(filepath.ToSlash(relPath), OutputDir+"/") {
-			continue
-		}
-
-		mdPath := filepath.Join(outDir, relPath+".md")
-		if err := os.MkdirAll(filepath.Dir(mdPath), 0755); err != nil {
-			return fmt.Errorf("create dir for %s: %w", mdPath, err)
-		}
-
-		mdPathAbs, err := filepath.Abs(mdPath)
-		if err != nil {
-			mdPathAbs = mdPath
-		}
-		sourceLink := relLink(mdPathAbs, file.Path)
-		content := describeFile(&file, relPath, sourceLink)
-		if err := os.WriteFile(mdPath, []byte(content), 0644); err != nil {
-			return fmt.Errorf("write %s: %w", mdPath, err)
-		}
-	}
-
-	return nil
-}
-
-func relLink(mdPath, sourcePath string) string {
-	rel, err := filepath.Rel(filepath.Dir(mdPath), sourcePath)
-	if err != nil {
-		return filepath.ToSlash(sourcePath)
-	}
-	return filepath.ToSlash(rel)
-}
-
 func describeFile(file *model.File, relPath string, sourceLink string) string {
-	content, _ := os.ReadFile(file.Path)
-	if config, ok := describeConfigFile(file, string(content), relPath, sourceLink); ok {
-		return config
+	raw, _ := os.ReadFile(file.Path)
+	content := string(raw)
+	if cfg, ok := describeConfigFile(file, content, relPath, sourceLink); ok {
+		return cfg
 	}
 	if isAssetFile(file) {
 		return describeAssetFile(file, relPath, sourceLink)
 	}
-	return describeCodeFile(file, relPath, sourceLink)
+	return describeCodeFile(file, content, relPath, sourceLink)
 }
 
-func describeCodeFile(file *model.File, relPath string, sourceLink string) string {
+func describeCodeFile(file *model.File, content string, relPath string, sourceLink string) string {
 	var b strings.Builder
 	icon := langIcon(string(file.Lang))
 	b.WriteString(fmt.Sprintf("# %s %s\n\n", icon, relPath))
@@ -386,14 +480,12 @@ func describeCodeFile(file *model.File, relPath string, sourceLink string) strin
 		b.WriteString(fmt.Sprintf("- 💬 **Comment lines:** %d\n", file.Metrics.CommentLOC))
 	}
 	b.WriteString("\n")
-
 	if len(file.Exports) > 0 {
 		b.WriteString("## 🧭 Outline\n\n")
 		for _, item := range file.Exports {
-			b.WriteString(formatOutlineItem(item))
+			b.WriteString(formatOutlineItem(item, string(file.Lang)))
 		}
 	}
-
 	if len(file.Imports) > 0 {
 		b.WriteString("## 📥 Imports\n\n")
 		for _, imp := range file.Imports {
@@ -403,37 +495,85 @@ func describeCodeFile(file *model.File, relPath string, sourceLink string) strin
 			}
 			line := ""
 			if imp.Line > 0 {
-				line = fmt.Sprintf(" _(line %d)_", imp.Line)
+				line = fmt.Sprintf(" · line %d", imp.Line)
 			}
 			b.WriteString(fmt.Sprintf("- 📦 `%s`%s\n", name, line))
 		}
 		b.WriteString("\n")
 	}
-
+	b.WriteString("## 📄 Source\n\n")
+	b.WriteString(fmt.Sprintf("```%s\n%s\n```\n", chromaLang(string(file.Lang)), content))
 	return b.String()
 }
 
-func formatOutlineItem(item model.Export) string {
-	var b strings.Builder
+func formatOutlineItem(item model.Export, lang string) string {
 	icon := exportIcon(item.Kind)
 	line := ""
 	if item.Line > 0 {
-		line = fmt.Sprintf(" _(line %d)_", item.Line)
+		line = fmt.Sprintf(" · line %d", item.Line)
 	}
-	b.WriteString(fmt.Sprintf("- %s **`%s`** — %s%s\n", icon, item.Name, item.Kind, line))
-	if item.Signature != "" {
-		b.WriteString("\n")
-		b.WriteString("  ```\n")
-		b.WriteString(indentBlock(item.Signature, "  "))
-		b.WriteString("\n  ```\n")
-	}
+	sigHTML := renderOutlineSignature(item, lang)
+	doc := ""
 	if item.Doc != "" {
-		b.WriteString("\n")
-		b.WriteString(indentBlock("💬 "+item.Doc, "  "))
-		b.WriteString("\n")
+		doc = " — " + firstLine(item.Doc)
 	}
-	b.WriteString("\n")
+	return fmt.Sprintf("- %s <code class=\"sig\">%s</code>%s%s\n", icon, sigHTML, line, doc)
+}
+
+func renderOutlineSignature(item model.Export, lang string) string {
+	if item.ParsedSignature != nil {
+		return renderParsedSignature(item.Kind, item.ParsedSignature)
+	}
+	sig := item.Signature
+	if sig == "" {
+		sig = item.Name
+	}
+	sig = strings.Join(strings.Fields(sig), " ")
+	return highlightInlineCode(sig, chromaLang(lang))
+}
+
+func renderParsedSignature(kind string, info *model.SignatureInfo) string {
+	var b strings.Builder
+	switch kind {
+	case "function", "method":
+		b.WriteString(`<span class="sig-kw">func</span> `)
+		b.WriteString(fmt.Sprintf(`<span class="sig-name">%s</span>`, html.EscapeString(info.Name)))
+		b.WriteString(`<span class="sig-punct">(</span>`)
+		for i, p := range info.Params {
+			if i > 0 {
+				b.WriteString(`<span class="sig-punct">, </span>`)
+			}
+			if p.Name != "" {
+				b.WriteString(fmt.Sprintf(`<span class="sig-arg">%s</span> `, html.EscapeString(p.Name)))
+			}
+			b.WriteString(fmt.Sprintf(`<span class="sig-type">%s</span>`, html.EscapeString(p.Type)))
+		}
+		b.WriteString(`<span class="sig-punct">)</span>`)
+		if len(info.Returns) > 0 {
+			b.WriteString(` `)
+			if len(info.Returns) > 1 {
+				b.WriteString(`<span class="sig-punct">(</span>`)
+			}
+			for i, r := range info.Returns {
+				if i > 0 {
+					b.WriteString(`<span class="sig-punct">, </span>`)
+				}
+				b.WriteString(fmt.Sprintf(`<span class="sig-type">%s</span>`, html.EscapeString(r)))
+			}
+			if len(info.Returns) > 1 {
+				b.WriteString(`<span class="sig-punct">)</span>`)
+			}
+		}
+	default:
+		b.WriteString(fmt.Sprintf(`<span class="sig-name">%s</span>`, html.EscapeString(info.Name)))
+	}
 	return b.String()
+}
+
+func firstLine(value string) string {
+	value = strings.TrimSpace(value)
+	line := strings.Split(value, "\n")[0]
+	return strings.TrimSpace(line)
 }
 
 func describeAssetFile(file *model.File, relPath string, sourceLink string) string {
@@ -454,7 +594,6 @@ func describeConfigFile(file *model.File, content string, relPath string, source
 	if !ok {
 		return "", false
 	}
-
 	var b strings.Builder
 	b.WriteString(fmt.Sprintf("# %s %s\n\n", configIcon(kind), relPath))
 	b.WriteString(fmt.Sprintf("> 🔗 [Open original file](%s)\n\n", sourceLink))
@@ -465,16 +604,16 @@ func describeConfigFile(file *model.File, content string, relPath string, source
 		b.WriteString(fmt.Sprintf("- 📏 **Lines:** %d\n", file.LOC))
 	}
 	b.WriteString("\n")
-
 	settings := configSettings(kind, content)
 	if len(settings) > 0 {
 		b.WriteString("## ⚙️ Key Settings\n\n")
-		for _, setting := range settings {
-			b.WriteString("- " + setting + "\n")
+		for _, s := range settings {
+			b.WriteString("- " + s + "\n")
 		}
 		b.WriteString("\n")
 	}
-
+	b.WriteString("## 📄 Source\n\n")
+	b.WriteString(fmt.Sprintf("```%s\n%s\n```\n", chromaLang(fileExtLang(relPath)), content))
 	return b.String(), true
 }
 
@@ -520,7 +659,7 @@ func configKind(relPath string) (string, bool) {
 }
 
 func configPurpose(kind string) string {
-	purposes := map[string]string{
+	m := map[string]string{
 		"package-json": "📦 Defines a JavaScript/TypeScript package: scripts, dependencies, metadata and tool configuration.",
 		"go-mod":       "🐹 Defines the Go module name, Go version and module dependencies.",
 		"go-sum":       "🔒 Stores verified checksums for Go module dependencies.",
@@ -538,29 +677,17 @@ func configPurpose(kind string) string {
 		"license":      "⚖️ Defines the legal license terms for the project.",
 		"lockfile":     "🔒 Locks exact dependency versions for reproducible installs.",
 	}
-	return purposes[kind]
+	return m[kind]
 }
 
 func configIcon(kind string) string {
-	icons := map[string]string{
-		"package-json": "📦",
-		"go-mod":       "🐹",
-		"go-sum":       "🔒",
-		"tsconfig":     "📘",
-		"vite":         "⚡",
-		"tailwind":     "🎨",
-		"postcss":      "🧪",
-		"cargo":        "🦀",
-		"dockerfile":   "🐳",
-		"compose":      "🐳",
-		"gitignore":    "🙈",
-		"taskfile":     "✅",
-		"makefile":     "🛠️",
-		"readme":       "📖",
-		"license":      "⚖️",
-		"lockfile":     "🔒",
+	m := map[string]string{
+		"package-json": "📦", "go-mod": "🐹", "go-sum": "🔒", "tsconfig": "📘",
+		"vite": "⚡", "tailwind": "🎨", "postcss": "🧪", "cargo": "🦀",
+		"dockerfile": "🐳", "compose": "🐳", "gitignore": "🙈", "taskfile": "✅",
+		"makefile": "🛠️", "readme": "📖", "license": "⚖️", "lockfile": "🔒",
 	}
-	return icons[kind]
+	return m[kind]
 }
 
 func configSettings(kind string, content string) []string {
@@ -597,45 +724,45 @@ func packageJSONSettings(content string) []string {
 	if json.Unmarshal([]byte(content), &pkg) != nil {
 		return nil
 	}
-	settings := make([]string, 0)
-	for _, key := range []string{"name", "version", "description", "type", "main", "module"} {
-		if value, ok := pkg[key].(string); ok && value != "" {
-			settings = append(settings, fmt.Sprintf("🔹 **%s:** `%s`", key, value))
+	res := make([]string, 0)
+	for _, k := range []string{"name", "version", "description", "type", "main", "module"} {
+		if v, ok := pkg[k].(string); ok && v != "" {
+			res = append(res, fmt.Sprintf("🔹 **%s:** `%s`", k, v))
 		}
 	}
 	if scripts, ok := pkg["scripts"].(map[string]any); ok {
-		settings = append(settings, fmt.Sprintf("▶️ **Scripts:** %s", strings.Join(sortedKeys(scripts), ", ")))
+		res = append(res, "▶️ **Scripts:** "+strings.Join(sortedKeys(scripts), ", "))
 	}
-	for _, depKey := range []string{"dependencies", "devDependencies", "peerDependencies"} {
-		if deps, ok := pkg[depKey].(map[string]any); ok && len(deps) > 0 {
-			settings = append(settings, fmt.Sprintf("📦 **%s:** %s", depKey, strings.Join(limitStrings(sortedKeys(deps), 12), ", ")))
+	for _, dk := range []string{"dependencies", "devDependencies", "peerDependencies"} {
+		if deps, ok := pkg[dk].(map[string]any); ok && len(deps) > 0 {
+			res = append(res, fmt.Sprintf("📦 **%s:** %s", dk, strings.Join(limitStrings(sortedKeys(deps), 12), ", ")))
 		}
 	}
-	return settings
+	return res
 }
 
 func goModSettings(content string) []string {
-	settings := make([]string, 0)
+	res := make([]string, 0)
 	for _, line := range strings.Split(content, "\n") {
 		line = strings.TrimSpace(line)
 		switch {
 		case strings.HasPrefix(line, "module "):
-			settings = append(settings, "📦 **Module:** `"+strings.TrimSpace(strings.TrimPrefix(line, "module "))+"`")
+			res = append(res, "📦 **Module:** `"+strings.TrimSpace(strings.TrimPrefix(line, "module "))+"`")
 		case strings.HasPrefix(line, "go "):
-			settings = append(settings, "🐹 **Go version:** `"+strings.TrimSpace(strings.TrimPrefix(line, "go "))+"`")
+			res = append(res, "🐹 **Go version:** `"+strings.TrimSpace(strings.TrimPrefix(line, "go "))+"`")
 		case strings.HasPrefix(line, "toolchain "):
-			settings = append(settings, "🧰 **Toolchain:** `"+strings.TrimSpace(strings.TrimPrefix(line, "toolchain "))+"`")
+			res = append(res, "🧰 **Toolchain:** `"+strings.TrimSpace(strings.TrimPrefix(line, "toolchain "))+"`")
 		}
 	}
 	requires := regexp.MustCompile(`(?m)^\s*([\w./-]+)\s+v[\w.\-+]+`).FindAllStringSubmatch(content, -1)
 	if len(requires) > 0 {
 		deps := make([]string, 0, len(requires))
-		for _, match := range requires {
-			deps = append(deps, match[1])
+		for _, m := range requires {
+			deps = append(deps, m[1])
 		}
-		settings = append(settings, "📦 **Requires:** "+strings.Join(limitStrings(deps, 12), ", "))
+		res = append(res, "📦 **Requires:** "+strings.Join(limitStrings(deps, 12), ", "))
 	}
-	return settings
+	return res
 }
 
 func tsconfigSettings(content string) []string {
@@ -644,52 +771,51 @@ func tsconfigSettings(content string) []string {
 		return nil
 	}
 	compiler, _ := data["compilerOptions"].(map[string]any)
-	settings := make([]string, 0)
-	for _, key := range []string{"target", "module", "jsx", "moduleResolution", "baseUrl"} {
-		if value, ok := compiler[key]; ok {
-			settings = append(settings, fmt.Sprintf("📘 **%s:** `%v`", key, value))
+	res := make([]string, 0)
+	for _, k := range []string{"target", "module", "jsx", "moduleResolution", "baseUrl"} {
+		if v, ok := compiler[k]; ok {
+			res = append(res, fmt.Sprintf("📘 **%s:** `%v`", k, v))
 		}
 	}
 	if strict, ok := compiler["strict"]; ok {
-		settings = append(settings, fmt.Sprintf("🧪 **strict:** `%v`", strict))
+		res = append(res, fmt.Sprintf("🧪 **strict:** `%v`", strict))
 	}
 	if paths, ok := compiler["paths"].(map[string]any); ok && len(paths) > 0 {
-		settings = append(settings, "🧭 **Path aliases:** "+strings.Join(sortedKeys(paths), ", "))
+		res = append(res, "🧭 **Path aliases:** "+strings.Join(sortedKeys(paths), ", "))
 	}
-	return settings
+	return res
 }
 
 func cargoSettings(content string) []string {
-	settings := make([]string, 0)
-	for _, key := range []string{"name", "version", "description", "edition"} {
-		if value := tomlValue(content, key); value != "" {
-			settings = append(settings, fmt.Sprintf("🦀 **%s:** `%s`", key, value))
+	res := make([]string, 0)
+	for _, k := range []string{"name", "version", "description", "edition"} {
+		if v := tomlValue(content, k); v != "" {
+			res = append(res, fmt.Sprintf("🦀 **%s:** `%s`", k, v))
 		}
 	}
 	deps := tomlSectionKeys(content, "dependencies")
 	if len(deps) > 0 {
-		settings = append(settings, "📦 **Dependencies:** "+strings.Join(limitStrings(deps, 12), ", "))
+		res = append(res, "📦 **Dependencies:** "+strings.Join(limitStrings(deps, 12), ", "))
 	}
-	return settings
+	return res
 }
 
 func dockerfileSettings(content string) []string {
-	settings := make([]string, 0)
+	res := make([]string, 0)
 	fromRe := regexp.MustCompile(`(?mi)^FROM\s+([^\s]+)(?:\s+AS\s+(\S+))?`)
 	for _, match := range fromRe.FindAllStringSubmatch(content, -1) {
 		stage := ""
 		if len(match) > 2 && match[2] != "" {
 			stage = " as `" + match[2] + "`"
 		}
-		settings = append(settings, "🐳 **Base image:** `"+match[1]+"`"+stage)
+		res = append(res, "🐳 **Base image:** `"+match[1]+"`"+stage)
 	}
 	for _, cmd := range []string{"RUN", "COPY", "CMD", "ENTRYPOINT", "EXPOSE"} {
-		count := len(regexp.MustCompile(`(?mi)^`+cmd+`\b`).FindAllString(content, -1))
-		if count > 0 {
-			settings = append(settings, fmt.Sprintf("🔧 **%s instructions:** %d", cmd, count))
+		if c := len(regexp.MustCompile(`(?mi)^`+cmd+`\b`).FindAllString(content, -1)); c > 0 {
+			res = append(res, fmt.Sprintf("🔧 **%s instructions:** %d", cmd, c))
 		}
 	}
-	return settings
+	return res
 }
 
 func taskfileSettings(content string) []string {
@@ -706,30 +832,30 @@ func taskfileSettings(content string) []string {
 
 func makefileSettings(content string) []string {
 	matches := regexp.MustCompile(`(?m)^([A-Za-z0-9_.-]+):`).FindAllStringSubmatch(content, -1)
-	targets := make([]string, 0, len(matches))
-	for _, match := range matches {
-		targets = append(targets, match[1])
-	}
-	if len(targets) == 0 {
+	if len(matches) == 0 {
 		return nil
 	}
-	return []string{"🛠️ **Targets:** " + strings.Join(limitStrings(targets, 20), ", ")}
+	names := make([]string, 0, len(matches))
+	for _, m := range matches {
+		names = append(names, m[1])
+	}
+	return []string{"🛠️ **Targets:** " + strings.Join(limitStrings(names, 20), ", ")}
 }
 
 func regexSettings(content string, patterns map[string]string) []string {
 	keys := make([]string, 0, len(patterns))
-	for key := range patterns {
-		keys = append(keys, key)
+	for k := range patterns {
+		keys = append(keys, k)
 	}
 	sort.Strings(keys)
-	settings := make([]string, 0, len(keys))
-	for _, key := range keys {
-		match := regexp.MustCompile(patterns[key]).FindStringSubmatch(content)
-		if len(match) > 1 {
-			settings = append(settings, fmt.Sprintf("⚙️ **%s:** `%s`", key, truncate(compactWhitespace(match[1]), 160)))
+	res := make([]string, 0, len(keys))
+	for _, k := range keys {
+		m := regexp.MustCompile(patterns[k]).FindStringSubmatch(content)
+		if len(m) > 1 {
+			res = append(res, fmt.Sprintf("⚙️ **%s:** `%s`", k, truncate(compactWhitespace(m[1]), 160)))
 		}
 	}
-	return settings
+	return res
 }
 
 func plainListSettings(content string, label string) []string {
@@ -757,23 +883,23 @@ func isAssetFile(file *model.File) bool {
 }
 
 func langIcon(lang string) string {
-	icons := map[string]string{
+	m := map[string]string{
 		"go": "🐹", "javascript": "📜", "typescript": "📘", "python": "🐍", "rust": "🦀",
 		"css": "🎨", "json": "📋", "markdown": "📝", "image": "🖼️", "audio": "🎵",
 		"video": "🎬", "pdf": "📕", "epub": "📖", "unknown": "📄",
 	}
-	if icon, ok := icons[strings.ToLower(lang)]; ok {
+	if icon, ok := m[strings.ToLower(lang)]; ok {
 		return icon
 	}
 	return "📄"
 }
 
 func exportIcon(kind string) string {
-	icons := map[string]string{
+	m := map[string]string{
 		"function": "🔧", "method": "⚙️", "class": "🏛️", "interface": "🔌", "type": "🏗️",
 		"struct": "🧱", "variable": "📋", "var": "📋", "const": "🔒", "export": "📤", "commonjs": "📦",
 	}
-	if icon, ok := icons[strings.ToLower(kind)]; ok {
+	if icon, ok := m[strings.ToLower(kind)]; ok {
 		return icon
 	}
 	return "📄"
@@ -789,18 +915,10 @@ func formatSizeBytes(size int64) string {
 	return fmt.Sprintf("%.1f MB", float64(size)/1024/1024)
 }
 
-func indentBlock(value string, prefix string) string {
-	lines := strings.Split(strings.TrimSpace(value), "\n")
-	for i, line := range lines {
-		lines[i] = prefix + line
-	}
-	return strings.Join(lines, "\n")
-}
-
 func sortedKeys(values map[string]any) []string {
 	keys := make([]string, 0, len(values))
-	for key := range values {
-		keys = append(keys, key)
+	for k := range values {
+		keys = append(keys, k)
 	}
 	sort.Strings(keys)
 	return keys
@@ -810,28 +928,28 @@ func limitStrings(values []string, limit int) []string {
 	if len(values) <= limit {
 		return values
 	}
-	result := append([]string{}, values[:limit]...)
-	result = append(result, fmt.Sprintf("… +%d more", len(values)-limit))
-	return result
+	r := append([]string{}, values[:limit]...)
+	r = append(r, fmt.Sprintf("… +%d more", len(values)-limit))
+	return r
 }
 
 func tomlValue(content string, key string) string {
 	re := regexp.MustCompile(`(?m)^` + regexp.QuoteMeta(key) + `\s*=\s*"?([^"\n]+)"?`)
-	match := re.FindStringSubmatch(content)
-	if len(match) < 2 {
+	m := re.FindStringSubmatch(content)
+	if len(m) < 2 {
 		return ""
 	}
-	return strings.TrimSpace(match[1])
+	return strings.TrimSpace(m[1])
 }
 
 func tomlSectionKeys(content string, section string) []string {
-	sectionRe := regexp.MustCompile(`(?ms)^\[` + regexp.QuoteMeta(section) + `\]\s*(.*?)(?:\n\[|\z)`)
-	match := sectionRe.FindStringSubmatch(content)
-	if len(match) < 2 {
+	re := regexp.MustCompile(`(?ms)^\[` + regexp.QuoteMeta(section) + `\]\s*(.*?)(?:\n\[|\z)`)
+	m := re.FindStringSubmatch(content)
+	if len(m) < 2 {
 		return nil
 	}
 	keys := make([]string, 0)
-	for _, line := range strings.Split(match[1], "\n") {
+	for _, line := range strings.Split(m[1], "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" || strings.HasPrefix(line, "#") || !strings.Contains(line, "=") {
 			continue
@@ -843,9 +961,9 @@ func tomlSectionKeys(content string, section string) []string {
 }
 
 func stripJSONComments(content string) string {
-	lineComment := regexp.MustCompile(`(?m)//.*$`)
-	blockComment := regexp.MustCompile(`(?s)/\*.*?\*/`)
-	return blockComment.ReplaceAllString(lineComment.ReplaceAllString(content, ""), "")
+	l := regexp.MustCompile(`(?m)//.*$`)
+	b := regexp.MustCompile(`(?s)/\*.*?\*/`)
+	return b.ReplaceAllString(l.ReplaceAllString(content, ""), "")
 }
 
 func compactWhitespace(value string) string {

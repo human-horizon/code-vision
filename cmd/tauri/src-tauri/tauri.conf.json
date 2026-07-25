@@ -4,10 +4,8 @@
   "version": "0.1.0",
   "identifier": "com.humanhorizon.vision",
   "build": {
-    "devtools": true,
-    "frontendDist": "../webview/frontend/dist",
-    "devUrl": "http://localhost:5173",
-    "beforeDevCommand": "cd ../webview/frontend && pnpm dev"
+    "frontendDist": "../../webview/frontend/dist",
+    "beforeBuildCommand": "cd ../webview/frontend && npm run build"
   },
   "app": {
     "withGlobalTauri": true,
@@ -22,6 +20,16 @@
     ],
     "security": {
       "csp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "externalBin": ["binaries/code-vision-sidecar"]
+  },
+  "plugins": {
+    "shell": {
+      "open": true
     }
   }
 }
