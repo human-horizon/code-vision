@@ -1,0 +1,36 @@
+@import 'tailwindcss';
+
+@theme {
+    /* Gruvbox dark — surfaces */
+    --color-bg: #282828;
+    --color-bg-hard: #1d2021;
+    --color-bg-soft: #32302f;
+    --color-bg-muted: #3c3836;
+    --color-border: #504945;
+    --color-border-strong: #665c54;
+
+    /* Gruvbox dark — foreground */
+    --color-fg: #ebdbb2;
+    --color-fg-muted: #928374;
+
+    /* Gruvbox dark — accents */
+    --color-red: #cc241d;
+    --color-green: #98971a;
+    --color-yellow: #d79921;
+    --color-blue: #458588;
+    --color-purple: #b16286;
+    --color-aqua: #689d6a;
+    --color-orange: #d65d0e;
+}
+
+@layer base {
+    body {
+        @apply bg-bg text-fg;
+    }
+}
+
+@layer components {
+    .highlight pre {
+        @apply overflow-auto rounded-lg border border-border bg-bg-hard p-4;
+    }
+}

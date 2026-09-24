@@ -25,6 +25,7 @@ fn main() {
             greet,
             get_sidecar_url,
             select_folder,
+            set_last_project,
             open_folder,
             log_error
         ])
@@ -71,6 +72,38 @@ fn open_folder(path: String) -> Result<(), String> {
 }
 
 #[tauri::command]
+fn set_last_project(app: tauri::AppHandle, path: String) -> Result<(), String> {
+    save_last_project(&app, &path);
+    Ok(())
+}
+
+fn last_project_file(app: &tauri::AppHandle) -> Option<std::path::PathBuf> {
+    app.path()
+        .app_config_dir()
+        .ok()
+        .map(|d| d.join("last-project"))
+}
+
+fn read_last_project(app: &tauri::AppHandle) -> Option<std::path::PathBuf> {
+    let file = last_project_file(app)?;
+    let dir = std::path::PathBuf::from(std::fs::read_to_string(file).ok()?.trim());
+    if dir.is_dir() {
+        Some(dir)
+    } else {
+        None
+    }
+}
+
+fn save_last_project(app: &tauri::AppHandle, path: &str) {
+    if let Some(file) = last_project_file(app) {
+        if let Some(parent) = file.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let _ = std::fs::write(file, path);
+    }
+}
+
+#[tauri::command]
 fn log_error(msg: String, stack: String) {
     log::error!("[frontend error] {} / {}", msg, stack);
 }
@@ -81,7 +114,7 @@ async fn start_sidecar(app: tauri::AppHandle, url_lock: Arc<Mutex<Option<String>
 
     let sidecar_command = app.shell().sidecar("code-vision-sidecar").unwrap();
 
-    let cwd = std::env::current_dir().unwrap_or_default();
+    let cwd = initial_work_dir(&app);
     let _ = std::fs::create_dir_all(&cwd);
 
     let (mut rx, child) = sidecar_command
@@ -136,4 +169,19 @@ fn find_free_port(start: u16) -> u16 {
         }
     }
     start
+}
+
+// Startup directory priority: the project the user opened last time, then
+// the process cwd (CLI/dev runs), then — for bundled .app launches whose cwd
+// is the filesystem root — an empty app config dir so the sidecar serves
+// instantly and the UI is ready for "Open Folder".
+fn initial_work_dir(app: &tauri::AppHandle) -> std::path::PathBuf {
+    if let Some(dir) = read_last_project(app) {
+        return dir;
+    }
+    let cwd = std::env::current_dir().unwrap_or_default();
+    if cwd.parent().is_some() {
+        return cwd;
+    }
+    app.path().app_config_dir().unwrap_or(cwd)
 }

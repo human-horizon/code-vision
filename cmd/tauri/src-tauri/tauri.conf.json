@@ -4,8 +4,8 @@
   "version": "0.1.0",
   "identifier": "com.humanhorizon.vision",
   "build": {
-    "frontendDist": "../../webview/frontend/dist",
-    "beforeBuildCommand": "cd ../webview/frontend && npm run build"
+    "frontendDist": "../../../web/dist",
+    "beforeBuildCommand": "cd ../../web && pnpm build"
   },
   "app": {
     "withGlobalTauri": true,

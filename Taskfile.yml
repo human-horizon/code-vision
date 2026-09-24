@@ -45,17 +45,17 @@ tasks:
 
   build:frontend:
     desc: Build Solid.js frontend for watch/generate
-    dir: cmd/webview/frontend
+    dir: web
     cmds:
-      - npm install --cache ~/.npm-cache-cv 2>/dev/null || true
-      - npm run build
+      - pnpm install
+      - pnpm build
 
   dev:frontend:
     desc: Run frontend dev server
-    dir: cmd/webview/frontend
+    dir: web
     cmds:
-      - npm install --cache ~/.npm-cache-cv 2>/dev/null || true
-      - npm run dev
+      - pnpm install
+      - pnpm dev
 
   run:tui:
     desc: Run TUI

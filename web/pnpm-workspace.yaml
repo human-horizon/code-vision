@@ -1,0 +1,7 @@
+allowBuilds:
+  esbuild: set this to true or false
+onlyBuiltDependencies:
+  - esbuild
+# pnpm 11 escalates ignored build scripts to a hard error; esbuild ships
+# its binary via optionalDependencies, so its postinstall is optional.
+strictDepBuilds: false
